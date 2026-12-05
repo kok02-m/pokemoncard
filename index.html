@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ポケカ収支ノート</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ポケカ収支">
+<meta name="theme-color" content="#ffd23f">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 明るく几帳面なコレクターの帳簿。数字が主役。
+   IDEA: カードバインダーの1ページ — 収支が大きな「カード」に印字される。
+   PICTURE: 上部の総合収支カード + 月別の入出金グラフ、その下が記録表そのもの。
+   COLOUR and TYPE: 白地、稲妻イエローの帯、黒インク、利益は青・損失は赤。M PLUS Rounded 1c + Zen Kaku Gothic New。
+   LAYOUT: 黄色い帯に結果と図、下に絞り込みと一覧。600px未満は縦積み。 */
+:root{color-scheme:light dark;--bg:light-dark(#fbfaf6,#14161b);--ink:light-dark(#17181c,#eef0f3);--mut:light-dark(#61646d,#a4a8b2);--line:light-dark(#e3e1da,#2b2f38);--card:light-dark(#fff,#1c1f26);--band:light-dark(#ffd23f,#2a2510);--bandink:light-dark(#17181c,#ffe27a);--up:light-dark(#1f5fd6,#7aa6ff);--down:light-dark(#d7372e,#ff7d74);--chip:light-dark(#f1efe8,#242832)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"M PLUS Rounded 1c","Zen Kaku Gothic New",sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.fig{position:relative;min-height:240px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}.up{color:var(--up)}.down{color:var(--down)}.nw{white-space:nowrap}
+button,input,select,textarea{font:inherit;color:inherit}
+.btn{min-height:44px;padding:0 18px;border-radius:12px;border:1.5px solid var(--ink);background:var(--card);cursor:pointer;font-weight:700}
+.btn.pri{background:var(--ink);color:var(--bg)}.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--up);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.top{background:var(--band);color:var(--bandink);padding-top:max(clamp(24px,4vw,56px),env(safe-area-inset-top))}
+.head{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:20px}
+h1{font-size:clamp(26px,3.4vw,36px);line-height:1.05;margin:0;font-weight:800}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px}
+.res{background:var(--card);color:var(--ink);border-radius:20px;padding:24px;box-shadow:0 2px 0 var(--line),0 12px 30px -18px #0006;position:relative;overflow:hidden}
+.res::after{content:"";position:absolute;inset:auto -40px -60px auto;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,#ffd23f55,transparent 70%)}
+.res .lbl{color:var(--mut);font-size:14px}.big{font-size:clamp(38px,6vw,56px);font-weight:800;line-height:1.05;margin:4px 0 2px}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+.kpis b{display:block;font-family:"M PLUS Rounded 1c",sans-serif;font-size:20px;white-space:nowrap}.kpis span{font-size:13px;color:var(--mut)}
+.chart{background:var(--card);color:var(--ink);border-radius:20px;padding:18px 18px 10px;display:flex;flex-direction:column}
+.chart h2{font-size:17px;margin:0 0 4px}.legend{display:flex;gap:14px;font-size:13px;color:var(--mut);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.sample{font-size:13px;margin-top:12px}
+@media(max-width:800px){.hero{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="top band"><div class="wrap">
+  <div class="head"><h1>ポケカ収支ノート</h1><button class="btn pri" id="addBtn">＋ 記録を追加</button></div>
+  <div class="hero">
+    <div class="res">
+      <div class="lbl">総合収支（売却額＋保有評価額 − 購入額）</div>
+      <div class="big num" id="total">—</div>
+      <div class="lbl" id="roi"></div>
+      <div class="kpis">
+        <div><span>購入額の合計</span><b id="kBuy">—</b></div>
+        <div><span>売却で受け取った額</span><b id="kSell">—</b></div>
+        <div><span>保有中の評価額</span><b id="kHold">—</b></div>
+        <div><span>売却分の実現損益</span><b id="kReal">—</b></div>
+      </div>
+    </div>
+    <div class="chart">
+      <h2>月別の出入り（直近12か月）</h2>
+      <div class="legend"><span><i style="background:var(--down)"></i>購入</span><span><i style="background:var(--up)"></i>売却（手数料差引）</span></div>
+      <div class="fig" id="fig"><svg id="svg" role="img" aria-label="月別の購入額と売却額"></svg></div>
+    </div>
+  </div>
+  <div class="sample" id="sampleNote" hidden>いま表示しているのはサンプルデータです。最初の記録を追加すると、サンプルは消えてあなたの記録だけになります。</div>
+</div></section>
+
+<style>
+.cats{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.cat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.cat h3{margin:0 0 6px;font-size:15px;display:flex;justify-content:space-between;gap:8px}
+.bar{height:8px;border-radius:4px;background:var(--chip);overflow:hidden;margin:6px 0 2px}.bar>div{height:100%;border-radius:4px}
+.cat small{color:var(--mut);font-size:13px;display:flex;justify-content:space-between;gap:8px}
+h2.sec{font-size:22px;margin:0 0 14px}
+</style>
+<section class="band" style="padding-bottom:0"><div class="wrap">
+  <h2 class="sec">種類ごとの回収率</h2>
+  <div class="cats" id="cats"></div>
+</div></section>
+
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.tabs{display:flex;gap:4px;background:var(--chip);padding:4px;border-radius:14px;flex-wrap:wrap}
+.tabs button{min-height:38px;border:0;background:none;padding:0 14px;border-radius:10px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--card);font-weight:700;box-shadow:0 1px 2px #0002}
+.tools input,.tools select{min-height:44px;border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:0 12px;font-size:16px}
+.tools input{flex:1 1 180px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:700;background:var(--chip)}
+td.r,th.r{text-align:right;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--chip);white-space:nowrap}
+.tag.hold{background:light-dark(#e3ecff,#1d2a48)}.tag.sold{background:light-dark(#ffe6e3,#43201e)}.tag.opened{background:light-dark(#fff2bf,#3a3214)}
+.nm{font-weight:700}.sub{font-size:13px;color:var(--mut)}
+.acts{display:flex;gap:6px;flex-wrap:wrap}.acts button{min-height:36px;padding:0 10px;border-radius:9px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:13px}
+.empty{padding:40px 16px;text-align:center;color:var(--mut)}
+.foot{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center;color:var(--mut);font-size:13px}
+</style>
+<section class="band"><div class="wrap">
+  <h2 class="sec">記録一覧</h2>
+  <div class="tools">
+    <div class="tabs" id="tabs" role="group" aria-label="状態で絞り込み">
+      <button data-s="all" aria-pressed="true">すべて</button><button data-s="hold" aria-pressed="false">保有中</button><button data-s="sold" aria-pressed="false">売却済</button><button data-s="opened" aria-pressed="false">開封済</button>
+    </div>
+    <select id="fCat" aria-label="種類"><option value="">すべての種類</option></select>
+    <input id="q" type="search" placeholder="カード名・購入先・メモで検索" aria-label="検索">
+  </div>
+  <div class="scroll"><table class="stack" id="tbl">
+    <thead><tr><th>品名</th><th>状態</th><th class="r">購入額</th><th class="r">売却額・評価額</th><th class="r">損益</th><th>操作</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <div class="foot"><button class="btn" id="csvBtn">CSVをコピー</button><button class="btn" id="bkBtn">バックアップを保存</button><label class="btn" style="display:inline-flex;align-items:center;color:var(--ink);font-size:16px">バックアップから復元<input type="file" id="rsIn" accept=".json,application/json" hidden></label><span id="saveNote">読み込み中…</span></div>
+</div></section>
+
+<style>
+dialog{border:0;border-radius:20px;padding:0;width:min(560px,94vw);background:var(--card);color:var(--ink);box-shadow:0 30px 80px -20px #0008}
+dialog::backdrop{background:#0007}
+.dlg{padding:22px}.dlg h2{margin:0 0 14px;font-size:22px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.full{grid-column:1/-1}
+label{display:block;font-size:13px;color:var(--mut);font-weight:700}
+label input,label select,label textarea{display:block;width:100%;margin-top:4px;min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 10px;font-size:16px;color:var(--ink)}
+fieldset{border:1px dashed var(--line);border-radius:14px;padding:12px;margin:14px 0 0}legend{font-weight:700;padding:0 6px}
+.row{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}
+.pull{display:grid;grid-template-columns:minmax(0,1fr) 120px 40px;gap:8px;margin-bottom:8px}.pull input{min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px}
+.pull button{border:0;background:none;cursor:pointer;font-size:20px;color:var(--mut)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;display:flex;gap:12px;align-items:center;z-index:9}
+.toast button{background:none;border:1px solid currentColor;color:inherit;border-radius:8px;min-height:36px;padding:0 10px;cursor:pointer}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+<dialog id="dlg"><form class="dlg" id="form" method="dialog">
+  <h2 id="dlgT">記録を追加</h2>
+  <div class="grid">
+    <label>種類<select id="iCat"></select></label>
+    <label>状態<select id="iSt"><option value="hold">保有中</option><option value="sold">売却済</option><option value="opened">開封済（BOX・パック等）</option></select></label>
+    <label class="full">品名<input id="iName" required placeholder="例：〇〇ex SAR、強化拡張パック 1BOX"></label>
+    <label>単価（円）<input id="iPrice" type="number" min="0" step="1" inputmode="numeric" required></label>
+    <label>数量<input id="iQty" type="number" min="1" step="1" value="1" inputmode="numeric"></label>
+    <label>購入日<input id="iDate" type="date"></label>
+    <label>購入先<input id="iShop" placeholder="例：カードショップ、フリマ"></label>
+  </div>
+  <fieldset id="fsHold"><legend>保有中の評価</legend>
+    <label>現在の相場（1枚・1個あたり、円）<input id="iVal" type="number" min="0" step="1" inputmode="numeric"></label>
+    <p class="hint">空欄なら購入単価で評価します。</p>
+  </fieldset>
+  <fieldset id="fsSold"><legend>売却</legend><div class="grid">
+    <label>売却額（合計、円）<input id="iSell" type="number" min="0" step="1" inputmode="numeric"></label>
+    <label>手数料・送料（円）<input id="iFee" type="number" min="0" step="1" inputmode="numeric"></label>
+    <label>売却日<input id="iSDate" type="date"></label>
+  </div></fieldset>
+  <label style="margin-top:14px">メモ<textarea id="iMemo" rows="2"></textarea></label>
+  <p class="hint" id="iFrom"></p>
+  <div class="row"><button class="btn" value="cancel" type="button" id="cancel">キャンセル</button><button class="btn pri" type="submit">保存</button></div>
+</form></dialog>
+
+<dialog id="dlgO"><form class="dlg" id="formO" method="dialog">
+  <h2>開封結果を記録</h2>
+  <p class="hint" id="oFor"></p>
+  <p class="hint">当たったカードと、その相場（1枚あたり）を入れてください。購入額0円の「シングル」として保有中に追加され、開封した商品の回収額に合算されます。</p>
+  <div id="pulls" style="margin-top:12px"></div>
+  <button class="btn" type="button" id="addPull">＋ 行を追加</button>
+  <div class="row"><button class="btn" type="button" id="cancelO">キャンセル</button><button class="btn pri" type="submit">開封済にして保存</button></div>
+</form></dialog>
+<div id="toastBox"></div>
+
+<script>
+{
+const CATS=['シングル','BOX','パック','スターターデッキ','デッキ・セット','スペシャルセット','サプライ','その他'];
+const SL={hold:'保有中',sold:'売却済',opened:'開封済'};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const yen=n=>(n<0?'−':'')+'¥'+Math.abs(Math.round(n)).toLocaleString('ja-JP');
+const sgn=n=>(n>0?'+':'')+yen(n);
+const cls=n=>n>0?'up':n<0?'down':'';
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
+
+const SAMPLE=(()=>{const b1='s1',b2='s2';return[
+ {id:b1,cat:'BOX',name:'強化拡張パック 1BOX',price:5400,qty:1,date:'2026-06-14',shop:'カードショップ',status:'opened',memo:''},
+ {id:'s3',cat:'シングル',name:'当たりSAR（開封）',price:0,qty:1,date:'2026-06-14',status:'hold',val:6800,from:b1},
+ {id:'s4',cat:'シングル',name:'AR 3枚（開封）',price:0,qty:3,date:'2026-06-14',status:'sold',sell:1500,fee:150,sdate:'2026-07-02',from:b1},
+ {id:b2,cat:'BOX',name:'拡張パック 1BOX（未開封）',price:5400,qty:2,date:'2026-08-01',shop:'抽選',status:'hold',val:7800},
+ {id:'s5',cat:'スターターデッキ',name:'スターターデッキ＆ビルドセット',price:3000,qty:1,date:'2026-09-10',shop:'家電量販店',status:'opened'},
+ {id:'s6',cat:'シングル',name:'お気に入りSR',price:12000,qty:1,date:'2026-07-20',shop:'フリマ',status:'sold',sell:15800,fee:1580,sdate:'2026-10-05'},
+ {id:'s7',cat:'シングル',name:'環境デッキ用 ACE SPEC',price:900,qty:4,date:'2026-10-12',shop:'カードショップ',status:'hold',val:700},
+ {id:'s8',cat:'サプライ',name:'スリーブ・デッキケース',price:1980,qty:1,date:'2026-10-12',shop:'カードショップ',status:'hold',val:0}
+].map(x=>({...x,sample:true}))})();
+
+let items=[],usingSample=true,filt={s:'all',cat:'',q:''};
+let store=null; // {put(it),del(id)}
+
+// ---- 計算 ----
+const cost=i=>num(i.price)*num(i.qty||1);
+const back=i=>i.status==='sold'?num(i.sell)-num(i.fee):i.status==='hold'?(i.val===''||i.val==null?num(i.price):num(i.val))*num(i.qty||1):0;
+function calc(list){
+  let buy=0,sell=0,hold=0,real=0;
+  for(const i of list){buy+=cost(i);if(i.status==='sold'){const n=num(i.sell)-num(i.fee);sell+=n;if(!i.from)real+=n-cost(i);else real+=n}if(i.status==='hold')hold+=back(i)}
+  return{buy,sell,hold,real,total:sell+hold-buy};
+}
+// 開封品の回収額 = 当たりカードの評価＋売却
+const pulledBack=(list,id)=>list.filter(x=>x.from===id).reduce((a,x)=>a+back(x),0);
+
+function render(){
+  const list=usingSample?SAMPLE:items;
+  $('#sampleNote').hidden=!usingSample;
+  const c=calc(list);
+  const t=$('#total');t.textContent=sgn(c.total);t.className='big num '+cls(c.total);
+  $('#roi').textContent=c.buy?`回収率 ${Math.round((c.sell+c.hold)/c.buy*100)}%（${list.length}件）`:'まだ購入記録がありません';
+  $('#kBuy').textContent=yen(c.buy);$('#kSell').textContent=yen(c.sell);$('#kHold').textContent=yen(c.hold);
+  const kr=$('#kReal');kr.textContent=sgn(c.real);kr.className=cls(c.real);
+  renderCats(list);renderRows(list);draw();
+}
+
+function renderCats(list){
+  const m={};
+  for(const i of list){
+    const parent=i.from&&list.find(x=>x.id===i.from);
+    const k=parent?parent.cat:i.cat;
+    (m[k]??={buy:0,back:0,n:0});
+    m[k].buy+=cost(i);m[k].back+=back(i);if(!i.from)m[k].n++;
+  }
+  const ks=CATS.filter(k=>m[k]);
+  $('#cats').innerHTML=ks.length?ks.map(k=>{const v=m[k],pl=v.back-v.buy,r=v.buy?v.back/v.buy:0;
+    return `<div class="cat"><h3><span>${esc(k)} <span class="sub">${v.n}件</span></span><span class="num ${cls(pl)} nw">${sgn(pl)}</span></h3>
+    <div class="bar"><div style="width:${Math.min(100,r*100).toFixed(1)}%;background:${r>=1?'var(--up)':'var(--down)'}"></div></div>
+    <small><span>回収率 ${v.buy?Math.round(r*100)+'%':'—'}</span><span class="nw">${yen(v.back)} / ${yen(v.buy)}</span></small></div>`}).join('')
+    :'<div class="sub">記録を追加すると、種類ごとの回収率が出ます。</div>';
+}
+
+function renderRows(list){
+  const q=filt.q.trim().toLowerCase();
+  const rows=list.filter(i=>(filt.s==='all'||i.status===filt.s)&&(!filt.cat||i.cat===filt.cat)&&(!q||[i.name,i.shop,i.memo].join(' ').toLowerCase().includes(q)))
+    .sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  if(!rows.length){$('#rows').innerHTML=`<tr><td colspan="6" class="empty">該当する記録がありません</td></tr>`;return}
+  $('#rows').innerHTML=rows.map(i=>{
+    const parent=i.from&&list.find(x=>x.id===i.from);
+    let b=back(i),pl,sub;
+    if(i.status==='opened'){b=pulledBack(list,i.id);pl=b-cost(i);sub='当たりカードの合計'}
+    else{pl=b-cost(i);sub=i.status==='sold'?`売却 ${esc(i.sdate||'')}${num(i.fee)?'・手数料 '+yen(num(i.fee)):''}`:(i.val===''||i.val==null?'購入単価で評価':`相場 ${yen(num(i.val))}×${num(i.qty||1)}`)}
+    return `<tr data-id="${esc(i.id)}">
+      <td><div class="nm">${esc(i.name)}</div><div class="sub">${esc(i.cat)}・${esc(i.date||'日付なし')}${i.shop?'・'+esc(i.shop):''}${parent?'・「'+esc(parent.name)+'」から':''}</div>${i.memo?`<div class="sub">${esc(i.memo)}</div>`:''}</td>
+      <td><span class="tag ${esc(i.status)}">${SL[i.status]||''}</span></td>
+      <td class="r num">${yen(cost(i))}<div class="sub">${num(i.qty||1)>1?yen(num(i.price))+'×'+num(i.qty):''}</div></td>
+      <td class="r num">${yen(b)}<div class="sub">${sub}</div></td>
+      <td class="r num ${cls(pl)}">${sgn(pl)}</td>
+      <td><div class="acts"><button data-a="edit">編集</button>${i.status==='hold'&&i.cat!=='シングル'&&i.cat!=='サプライ'?'<button data-a="open">開封</button>':''}${i.status==='opened'?'<button data-a="open">当たり追加</button>':''}<button data-a="del">削除</button></div></td></tr>`}).join('');
+}
+
+// ---- 月別グラフ ----
+const svg=$('#svg');
+function draw(){
+  const list=usingSample?SAMPLE:items;
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+  const now=new Date(),ms=[];
+  for(let k=11;k>=0;k--){const d=new Date(now.getFullYear(),now.getMonth()-k,1);ms.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'))}
+  const out=ms.map(()=>0),inn=ms.map(()=>0);
+  for(const i of list){const a=ms.indexOf((i.date||'').slice(0,7));if(a>=0)out[a]+=cost(i);if(i.status==='sold'){const b=ms.indexOf((i.sdate||'').slice(0,7));if(b>=0)inn[b]+=num(i.sell)-num(i.fee)}}
+  const mx=Math.max(1,...out,...inn),pl=W<520?8:48,pb=22,mid=(H-pb)/2,bw=(W-pl-8)/12,sc=(mid-8)/mx;
+  const small=W<520;
+  let g=`<line x1="${pl}" x2="${W-4}" y1="${mid}" y2="${mid}" stroke="currentColor" stroke-opacity=".35"/>`;
+  if(!small)g+=`<text x="${pl-6}" y="16" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">${esc(yen(mx))}</text><text x="${pl-6}" y="${mid-6}" text-anchor="end" font-size="11" fill="currentColor" opacity=".6">売却</text><text x="${pl-6}" y="${mid+16}" text-anchor="end" font-size="11" fill="currentColor" opacity=".6">購入</text>`;
+  ms.forEach((m,k)=>{const x=pl+k*bw+bw*.18,w=bw*.64;
+    if(inn[k])g+=`<rect x="${x}" y="${mid-inn[k]*sc}" width="${w}" height="${inn[k]*sc}" rx="3" fill="var(--up)"><title>${m} 売却 ${esc(yen(inn[k]))}</title></rect>`;
+    if(out[k])g+=`<rect x="${x}" y="${mid}" width="${w}" height="${out[k]*sc}" rx="3" fill="var(--down)"><title>${m} 購入 ${esc(yen(out[k]))}</title></rect>`;
+    if(!small||k%3===2)g+=`<text x="${x+w/2}" y="${H-5}" text-anchor="middle" font-size="11" fill="currentColor" opacity=".7">${+m.slice(5)}月</text>`});
+  svg.innerHTML=g;
+}
+const ro=new ResizeObserver(draw);ro.observe($('#fig'));
+
+// ---- フォーム ----
+const dlg=$('#dlg');let editing=null,pendingFrom=null;
+$('#iCat').innerHTML=CATS.map(c=>`<option>${c}</option>`).join('');
+$('#fCat').innerHTML+=CATS.map(c=>`<option>${c}</option>`).join('');
+const syncFs=()=>{const s=$('#iSt').value;$('#fsHold').hidden=s!=='hold';$('#fsSold').hidden=s!=='sold'};
+$('#iSt').addEventListener('change',()=>{syncFs();if($('#iSt').value==='sold'&&!$('#iSDate').value)$('#iSDate').value=today()});
+function openForm(it){
+  editing=it||null;pendingFrom=it?.from||null;
+  $('#dlgT').textContent=it?'記録を編集':'記録を追加';
+  const v=it||{cat:'シングル',status:'hold',qty:1,date:today()};
+  $('#iCat').value=v.cat;$('#iSt').value=v.status;$('#iName').value=v.name||'';$('#iPrice').value=v.price??'';$('#iQty').value=v.qty||1;
+  $('#iDate').value=v.date||'';$('#iShop').value=v.shop||'';$('#iVal').value=v.val??'';$('#iSell').value=v.sell??'';$('#iFee').value=v.fee??'';$('#iSDate').value=v.sdate||'';$('#iMemo').value=v.memo||'';
+  const list=usingSample?SAMPLE:items,p=pendingFrom&&list.find(x=>x.id===pendingFrom);
+  $('#iFrom').textContent=p?`「${p.name}」の開封で入手したカードです。`:'';
+  syncFs();dlg.showModal();$('#iName').focus();
+}
+$('#addBtn').addEventListener('click',()=>openForm());
+$('#cancel').addEventListener('click',()=>dlg.close());
+$('#form').addEventListener('submit',e=>{e.preventDefault();
+  const it={id:editing?.id||uid(),cat:$('#iCat').value,status:$('#iSt').value,name:$('#iName').value.trim(),price:num($('#iPrice').value),qty:Math.max(1,num($('#iQty').value)||1),
+    date:$('#iDate').value,shop:$('#iShop').value.trim(),memo:$('#iMemo').value.trim()};
+  if(pendingFrom)it.from=pendingFrom;
+  if(it.status==='hold'&&$('#iVal').value!=='')it.val=num($('#iVal').value);
+  if(it.status==='sold'){it.sell=num($('#iSell').value);it.fee=num($('#iFee').value);it.sdate=$('#iSDate').value}
+  dlg.close();save([it]);
+});
+
+// 開封
+const dlgO=$('#dlgO');let opening=null;
+const pullRow=()=>`<div class="pull"><input placeholder="カード名" aria-label="カード名"><input type="number" min="0" inputmode="numeric" placeholder="相場（円）" aria-label="相場"><button type="button" aria-label="行を削除">×</button></div>`;
+function openOpen(it){opening=it;$('#oFor').textContent=`対象：${it.name}（購入額 ${yen(cost(it))}）`;$('#pulls').innerHTML=pullRow()+pullRow()+pullRow();dlgO.showModal()}
+$('#addPull').addEventListener('click',()=>$('#pulls').insertAdjacentHTML('beforeend',pullRow()));
+$('#pulls').addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.closest('.pull').remove()});
+$('#cancelO').addEventListener('click',()=>dlgO.close());
+$('#formO').addEventListener('submit',e=>{e.preventDefault();
+  const d=opening.date||today(),adds=[...$('#pulls').querySelectorAll('.pull')].map(r=>{const [n,v]=r.querySelectorAll('input');return{n:n.value.trim(),v:v.value}}).filter(x=>x.n)
+    .map(x=>({id:uid(),cat:'シングル',status:'hold',name:x.n,price:0,qty:1,date:d,val:num(x.v),from:opening.id}));
+  dlgO.close();save([{...opening,status:'opened'},...adds]);
+});
+
+// 一覧の操作
+$('#rows').addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return;
+  const id=b.closest('tr').dataset.id,list=usingSample?SAMPLE:items,it=list.find(x=>x.id===id);if(!it)return;
+  if(usingSample){toast('これはサンプルです。「＋ 記録を追加」から自分の記録を入れてください');return}
+  if(b.dataset.a==='edit')openForm(it);
+  if(b.dataset.a==='open')openOpen(it);
+  if(b.dataset.a==='del')remove(it);
+});
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filt.s=b.dataset.s;for(const x of $('#tabs').children)x.setAttribute('aria-pressed',x===b);renderRows(usingSample?SAMPLE:items)});
+$('#fCat').addEventListener('change',e=>{filt.cat=e.target.value;renderRows(usingSample?SAMPLE:items)});
+$('#q').addEventListener('input',e=>{filt.q=e.target.value;renderRows(usingSample?SAMPLE:items)});
+
+function toast(msg,undo){const t=$('#toastBox');t.innerHTML=`<div class="toast" role="status"><span>${esc(msg)}</span>${undo?'<button>元に戻す</button>':''}</div>`;
+  const btn=t.querySelector('button');if(btn)btn.onclick=()=>{t.innerHTML='';undo()};clearTimeout(toast.h);toast.h=setTimeout(()=>t.innerHTML='',6000)}
+
+// ---- 保存 ----
+function save(list){
+  usingSample=false;
+  for(const it of list){const k=items.findIndex(x=>x.id===it.id);if(k>=0)items[k]=it;else items.push(it);store?.put(it)}
+  persistLocal();render();toast('保存しました');
+}
+function remove(it){
+  const kids=items.filter(x=>x.from===it.id).map(x=>({...x}));
+  items=items.filter(x=>x.id!==it.id);store?.del(it.id);
+  for(const k of kids){const y={...k};delete y.from;const j=items.findIndex(x=>x.id===y.id);items[j]=y;store?.put(y)}
+  persistLocal();render();
+  toast(`「${it.name}」を削除しました`,()=>{items.push(it);store?.put(it);for(const k of kids){const j=items.findIndex(x=>x.id===k.id);items[j]=k;store?.put(k)}persistLocal();render()});
+}
+function persistLocal(){try{localStorage.setItem('pokeca-ledger',JSON.stringify(items))}catch(e){}}
+
+// CSV
+$('#csvBtn').addEventListener('click',async()=>{
+  const list=usingSample?SAMPLE:items,h=['種類','状態','品名','単価','数量','購入額','購入日','購入先','売却額','手数料','売却日','現在相場','回収額','損益','開封元','メモ'];
+  const q=v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  const lines=[h,...list.map(i=>{const p=i.from&&list.find(x=>x.id===i.from);const b=i.status==='opened'?pulledBack(list,i.id):back(i);
+    return[i.cat,SL[i.status],i.name,i.price,i.qty,cost(i),i.date,i.shop,i.sell,i.fee,i.sdate,i.val,b,b-cost(i),p?.name,i.memo]})].map(r=>r.map(q).join(','));
+  try{await navigator.clipboard.writeText(lines.join('\n'));toast('CSVをコピーしました。表計算ソフトに貼り付けできます')}catch(e){toast('コピーできませんでした')}
+});
+
+// バックアップ
+$('#bkBtn').addEventListener('click',async()=>{
+  const name='pokeca-backup-'+today()+'.json',data=JSON.stringify({app:'pokeca-ledger',v:1,items},null,1);
+  const file=new File([data],name,{type:'application/json'});
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+});
+$('#rsIn').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const j=JSON.parse(await f.text());const arr=Array.isArray(j)?j:j.items;if(!Array.isArray(arr))throw 0;
+    const before=items;items=arr.filter(x=>x&&x.id&&x.name);usingSample=false;persistLocal();render();
+    toast(`${items.length}件を復元しました`,()=>{items=before;usingSample=!before.length;persistLocal();render()})}
+  catch(err){toast('バックアップファイルを読み込めませんでした')}
+});
+
+// ---- 読み込み ----
+try{const s=JSON.parse(localStorage.getItem('pokeca-ledger')||'[]');if(Array.isArray(s)&&s.length){items=s;usingSample=false}}catch(e){}
+render();
+$('#saveNote').textContent='記録はこのiPhone（このブラウザ）の中に保存されます。ときどきバックアップを保存してください。';
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
