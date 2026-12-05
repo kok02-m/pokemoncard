@@ -121,7 +121,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
     <thead><tr><th>品名</th><th>状態</th><th class="r">購入額</th><th class="r">売却額・評価額</th><th class="r">損益</th><th>操作</th></tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
-  <div class="foot"><button class="btn" id="csvBtn">CSVをコピー</button><button class="btn" id="bkBtn">バックアップを保存</button><label class="btn" style="display:inline-flex;align-items:center;color:var(--ink);font-size:16px">バックアップから復元<input type="file" id="rsIn" accept=".json,application/json" hidden></label><span id="saveNote">読み込み中…</span></div>
+  <div class="foot"><button class="btn" id="csvBtn">CSVをコピー</button><button class="btn" id="bkBtn">バックアップを保存</button><label class="btn" style="display:inline-flex;align-items:center;color:var(--ink);font-size:13px;cursor:pointer">バックアップから復元<input type="file" id="rsIn" accept=".json,application/json" style="display:none"></label><button class="btn" id="syncBtn">同期の設定</button><button class="btn" id="syncNow">今すぐ同期</button><span id="saveNote">読み込み中…</span></div>
 </div></section>
 
 <style>
@@ -172,6 +172,17 @@ fieldset{border:1px dashed var(--line);border-radius:14px;padding:12px;margin:14
   <div id="pulls" style="margin-top:12px"></div>
   <button class="btn" type="button" id="addPull">＋ 行を追加</button>
   <div class="row"><button class="btn" type="button" id="cancelO">キャンセル</button><button class="btn pri" type="submit">開封済にして保存</button></div>
+</form></dialog>
+<dialog id="dlgS"><form class="dlg" id="formS" method="dialog">
+  <h2>パソコンとスマホの同期</h2>
+  <p class="hint">記録をあなたのGitHubの非公開リポジトリ（data.json）に保存し、どの端末でも同じ記録を表示します。パソコンとスマホの両方で同じ内容を設定してください。</p>
+  <div class="grid" style="margin-top:12px">
+    <label>GitHubのユーザー名<input id="sOwner" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例：kok02-m"></label>
+    <label>記録用リポジトリ名<input id="sRepo" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例：pokeca-data"></label>
+    <label class="full">アクセストークン<input id="sTok" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_ で始まる文字列"></label>
+  </div>
+  <p class="hint">トークンはこの端末の中にだけ保存され、GitHub以外には送られません。</p>
+  <div class="row"><button class="btn" type="button" id="sOff" hidden>同期をオフにする</button><button class="btn" type="button" id="sCancel">キャンセル</button><button class="btn pri" type="submit">保存して同期</button></div>
 </form></dialog>
 <div id="toastBox"></div>
 
@@ -336,19 +347,80 @@ function toast(msg,undo){const t=$('#toastBox');t.innerHTML=`<div class="toast" 
   const btn=t.querySelector('button');if(btn)btn.onclick=()=>{t.innerHTML='';undo()};clearTimeout(toast.h);toast.h=setTimeout(()=>t.innerHTML='',6000)}
 
 // ---- 保存 ----
+let tomb={}; // 削除した記録の id → 削除時刻（他の端末にも削除を伝えるため）
 function save(list){
-  usingSample=false;
-  for(const it of list){const k=items.findIndex(x=>x.id===it.id);if(k>=0)items[k]=it;else items.push(it);store?.put(it)}
-  persistLocal();render();toast('保存しました');
+  usingSample=false;const now=Date.now();
+  for(const it of list){it.u=now;delete tomb[it.id];const k=items.findIndex(x=>x.id===it.id);if(k>=0)items[k]=it;else items.push(it)}
+  changed();render();toast('保存しました');
 }
 function remove(it){
-  const kids=items.filter(x=>x.from===it.id).map(x=>({...x}));
-  items=items.filter(x=>x.id!==it.id);store?.del(it.id);
-  for(const k of kids){const y={...k};delete y.from;const j=items.findIndex(x=>x.id===y.id);items[j]=y;store?.put(y)}
-  persistLocal();render();
-  toast(`「${it.name}」を削除しました`,()=>{items.push(it);store?.put(it);for(const k of kids){const j=items.findIndex(x=>x.id===k.id);items[j]=k;store?.put(k)}persistLocal();render()});
+  const now=Date.now(),kids=items.filter(x=>x.from===it.id).map(x=>({...x}));
+  items=items.filter(x=>x.id!==it.id);tomb[it.id]=now;
+  for(const k of kids){const y={...k,u:now};delete y.from;const j=items.findIndex(x=>x.id===y.id);items[j]=y}
+  changed();render();
+  toast(`「${it.name}」を削除しました`,()=>{const t=Date.now();delete tomb[it.id];items.push({...it,u:t});for(const k of kids){const j=items.findIndex(x=>x.id===k.id);items[j]={...k,u:t}}changed();render()});
 }
-function persistLocal(){try{localStorage.setItem('pokeca-ledger',JSON.stringify(items))}catch(e){}}
+function persistLocal(){try{localStorage.setItem('pokeca-ledger',JSON.stringify(items));localStorage.setItem('pokeca-tomb',JSON.stringify(tomb))}catch(e){}}
+function changed(){persistLocal();sync.queue()}
+
+// ---- GitHub 同期 ----
+const sync=(()=>{
+  let cfg=null,sha=null,timer=null,busy=false,again=false,last=0;
+  try{cfg=JSON.parse(localStorage.getItem('pokeca-sync')||'null')}catch(e){}
+  const note=t=>{$('#saveNote').textContent=t};
+  const url=()=>`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/data.json`;
+  const hd=()=>({'Authorization':'Bearer '+cfg.token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'});
+  const enc=s=>{const b=new TextEncoder().encode(s);let o='';for(let i=0;i<b.length;i+=8192)o+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return btoa(o)};
+  const dec=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+  const hhmm=()=>{const d=new Date();return d.getHours()+':'+String(d.getMinutes()).padStart(2,'0')};
+  function why(r){return r.status===401?'トークンが正しくないか、期限切れです':r.status===403?'トークンにこのリポジトリへの書き込み権限がありません':r.status===404?'リポジトリが見つかりません（ユーザー名・リポジトリ名・トークンの対象を確認）':'GitHubの応答エラー（'+r.status+'）'}
+  async function pull(){
+    const r=await fetch(url(),{headers:hd(),cache:'no-store'});
+    if(r.status===404){const rr=await fetch(`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`,{headers:hd(),cache:'no-store'});if(rr.ok){sha=null;return{items:[],deleted:{}}}throw why(rr)}
+    if(!r.ok)throw why(r);
+    const j=await r.json();sha=j.sha;
+    const d=JSON.parse(dec(j.content||'')||'{}');return{items:Array.isArray(d.items)?d.items:[],deleted:d.deleted||{}};
+  }
+  function merge(rem){
+    const m=new Map();
+    for(const x of rem.items)m.set(x.id,x);
+    for(const x of items){const y=m.get(x.id);if(!y||(x.u||0)>=(y.u||0))m.set(x.id,x)}
+    const del={...rem.deleted};for(const k in tomb)del[k]=Math.max(del[k]||0,tomb[k]);
+    for(const [k,t] of Object.entries(del)){const x=m.get(k);if(x&&(x.u||0)<=t)m.delete(k)}
+    // 古い削除記録は90日で整理
+    const lim=Date.now()-90*864e5;for(const k in del)if(del[k]<lim)delete del[k];
+    return{items:[...m.values()],deleted:del};
+  }
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  async function run(){
+    if(!cfg)return;if(busy){again=true;return}
+    busy=true;note('同期中…');
+    try{
+      for(let n=0;n<3;n++){
+        const rem=await pull(),mg=merge(rem);
+        const before=JSON.stringify(items.map(x=>x.id+':'+(x.u||0)).sort());
+        items=mg.items;tomb=mg.deleted;if(items.length)usingSample=false;persistLocal();
+        if(JSON.stringify(items.map(x=>x.id+':'+(x.u||0)).sort())!==before)render();
+        if(same(mg.items,rem.items)&&same(mg.deleted,rem.deleted)&&sha)break;
+        const body={message:'update '+new Date().toISOString(),content:enc(JSON.stringify({app:'pokeca-ledger',v:2,items:mg.items,deleted:mg.deleted}))};if(sha)body.sha=sha;
+        const r=await fetch(url(),{method:'PUT',headers:{...hd(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(r.ok){sha=(await r.json()).content.sha;break}
+        if(r.status===409||r.status===422)continue; // 他の端末が先に保存 → 取り直して再挑戦
+        throw why(r);
+      }
+      last=Date.now();note(`GitHubと同期済み（${hhmm()}）・${cfg.owner}/${cfg.repo}`);
+    }catch(e){note('同期できませんでした：'+(typeof e==='string'?e:'通信エラー')+'。記録はこの端末に保存されています。')}
+    busy=false;if(again){again=false;run()}
+  }
+  return{
+    get cfg(){return cfg},
+    queue(){if(!cfg)return;note('保存待ち…');clearTimeout(timer);timer=setTimeout(run,1200)},
+    now:run,
+    set(c){cfg=c;sha=null;try{c?localStorage.setItem('pokeca-sync',JSON.stringify(c)):localStorage.removeItem('pokeca-sync')}catch(e){}
+      if(c)run();else note('同期オフ：記録はこの端末の中にだけ保存されます。')},
+    stale(){return cfg&&Date.now()-last>15000}
+  };
+})();
 
 // CSV
 $('#csvBtn').addEventListener('click',async()=>{
@@ -361,22 +433,38 @@ $('#csvBtn').addEventListener('click',async()=>{
 
 // バックアップ
 $('#bkBtn').addEventListener('click',async()=>{
-  const name='pokeca-backup-'+today()+'.json',data=JSON.stringify({app:'pokeca-ledger',v:1,items},null,1);
+  const name='pokeca-backup-'+today()+'.json',data=JSON.stringify({app:'pokeca-ledger',v:2,items,deleted:tomb},null,1);
   const file=new File([data],name,{type:'application/json'});
   try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e.name==='AbortError')return}
   const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 });
 $('#rsIn').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
   try{const j=JSON.parse(await f.text());const arr=Array.isArray(j)?j:j.items;if(!Array.isArray(arr))throw 0;
-    const before=items;items=arr.filter(x=>x&&x.id&&x.name);usingSample=false;persistLocal();render();
-    toast(`${items.length}件を復元しました`,()=>{items=before;usingSample=!before.length;persistLocal();render()})}
+    const before=items,t=Date.now();items=arr.filter(x=>x&&x.id&&x.name).map(x=>({...x,u:t}));for(const x of before)if(!items.some(y=>y.id===x.id))tomb[x.id]=t;usingSample=false;changed();render();
+    toast(`${items.length}件を復元しました`,()=>{const t2=Date.now();for(const x of items)if(!before.some(y=>y.id===x.id))tomb[x.id]=t2;items=before.map(x=>({...x,u:t2}));for(const x of items)delete tomb[x.id];usingSample=!before.length;changed();render()})}
   catch(err){toast('バックアップファイルを読み込めませんでした')}
 });
 
+// ---- 同期の設定 ----
+const dlgS=$('#dlgS');
+$('#syncBtn').addEventListener('click',()=>{const c=sync.cfg||{};$('#sOwner').value=c.owner||'';$('#sRepo').value=c.repo||'';$('#sTok').value=c.token||'';$('#sOff').hidden=!sync.cfg;dlgS.showModal()});
+$('#sCancel').addEventListener('click',()=>dlgS.close());
+$('#sOff').addEventListener('click',()=>{sync.set(null);dlgS.close();toast('同期をオフにしました')});
+$('#formS').addEventListener('submit',e=>{e.preventDefault();
+  const c={owner:$('#sOwner').value.trim().replace(/^@/,''),repo:$('#sRepo').value.trim().replace(/^.*\//,''),token:$('#sTok').value.trim()};
+  if(!c.owner||!c.repo||!c.token)return;dlgS.close();sync.set(c);
+});
+$('#syncNow').addEventListener('click',()=>sync.cfg?sync.now():$('#syncBtn').click());
+
 // ---- 読み込み ----
 try{const s=JSON.parse(localStorage.getItem('pokeca-ledger')||'[]');if(Array.isArray(s)&&s.length){items=s;usingSample=false}}catch(e){}
+try{tomb=JSON.parse(localStorage.getItem('pokeca-tomb')||'{}')||{}}catch(e){}
 render();
-$('#saveNote').textContent='記録はこのiPhone（このブラウザ）の中に保存されます。ときどきバックアップを保存してください。';
+if(sync.cfg)sync.now();else $('#saveNote').textContent='同期オフ：記録はこの端末の中にだけ保存されます。「同期の設定」でパソコンとスマホをつなげます。';
+// アプリに戻ってきたとき・定期的に最新を取りに行く
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&sync.stale())sync.now()});
+window.addEventListener('focus',()=>{if(sync.stale())sync.now()});
+setInterval(()=>{if(document.visibilityState==='visible'&&sync.stale())sync.now()},60000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
